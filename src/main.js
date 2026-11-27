@@ -15,7 +15,6 @@ const FFT_SIZE = 8192;
 const GATE_DB = -52;
 const IN_TUNE = 5; // cents
 const HOLD_MS = 700;
-const SEGMENTS = 101; // one per cent, -50..+50
 
 // ------------------------------------------------------------------ state
 
@@ -257,24 +256,56 @@ function drawWave(buf) {
   waveCtx.stroke();
 }
 
-const segs = Array.from({ length: SEGMENTS }, (_, i) => {
-  const s = document.createElement('i');
-  if (i === (SEGMENTS - 1) / 2) s.className = 'mid';
-  else if ((i - (SEGMENTS - 1) / 2) % 10 === 0) s.className = 'major';
-  els.bar.append(s);
-  return s;
-});
+// Cents scale, drawn like the absolute one: a centred tick column (one per cent, longer every 10, labelled
+// on the left), a bold zero mark that turns green in tune, and the reading as a glowing line. Sharp at the top.
+const BAR_PAD = 36;
+const OK_COLOR = 'hsl(84, 100%, 59%)'; // --ok
+let barState = { cents: null, inTune: false };
+function drawBar(cents = barState.cents, inTune = barState.inTune) {
+  barState = { cents, inTune };
+  const { c, w, h, dpr } = prepare(els.bar);
+  const top = BAR_PAD * dpr, span = h - 2 * top;
+  if (span <= 0) return;
+  const px = v => Math.round(v * dpr);
+  const axis = Math.round(w / 2);
+  const y = ct => Math.round(top + ((50 - ct) / 100) * span);
+  const tick = (half, yy, thick = dpr) => c.fillRect(axis - px(half), yy - (thick > dpr ? dpr : 0), px(2 * half), thick);
+  c.font = `${px(8)}px ${getComputedStyle(document.body).fontFamily}`;
+  c.textBaseline = 'middle';
+  c.textAlign = 'right';
 
-function drawBar(cents, inTune) {
-  const mid = (SEGMENTS - 1) / 2;
-  const at = cents == null ? null : Math.round(Math.max(-50, Math.min(50, cents))) + mid;
-  segs.forEach((s, i) => {
-    s.classList.toggle('on', at != null && i === at);
-    s.classList.toggle('near', at != null && Math.abs(i - at) === 1);
-    s.classList.toggle('ok', inTune && i === mid);
-  });
-  els.bar.classList.toggle('ok', inTune);
+  for (let ct = -50; ct <= 50; ct++) {
+    const yy = y(ct), major = ct % 10 === 0;
+    if (ct === 0) continue;
+    c.fillStyle = major ? 'rgba(255, 255, 255, 0.35)' : 'rgba(255, 255, 255, 0.12)';
+    tick(major ? 5 : 3, yy);
+    if (major) {
+      c.fillStyle = 'rgba(255, 255, 255, 0.3)';
+      c.fillText((ct > 0 ? '+' : '') + ct, axis - px(16), yy);
+      c.fillRect(axis - px(13), yy, px(4), dpr);
+    }
+  }
+
+  // zero, with the in-tune window either side of it
+  if (inTune) { c.fillStyle = c.shadowColor = OK_COLOR; c.shadowBlur = px(8); }
+  else c.fillStyle = 'rgba(255, 255, 255, 0.5)';
+  tick(7, y(0), px(2));
+  c.shadowBlur = 0;
+  c.fillStyle = inTune ? 'hsla(84, 100%, 59%, 0.5)' : 'rgba(255, 255, 255, 0.15)';
+  c.fillRect(axis + px(10), y(IN_TUNE), px(2), y(-IN_TUNE) - y(IN_TUNE));
+  c.textAlign = 'left';
+  c.fillStyle = inTune ? OK_COLOR : 'rgba(255, 255, 255, 0.5)';
+  c.fillText('0', axis + px(16), y(0));
+
+  if (cents == null) return;
+  const yy = y(Math.max(-50, Math.min(50, cents)));
+  c.fillStyle = c.shadowColor = traceColor(1);
+  c.shadowBlur = px(10);
+  c.fillRect(px(4), yy - dpr, w - px(8), px(2));
+  c.shadowBlur = 0;
 }
+window.addEventListener('resize', () => drawBar());
+document.fonts?.ready.then(() => drawBar());
 
 const HINTS = {
   'hint.idle': 'Allow the microphone and play a note',
@@ -308,6 +339,16 @@ function drawSpectrumGrid(c, w, h, dpr) {
     c.textAlign = edge === 'right' ? 'right' : 'left';
     const pad = Math.round(4 * dpr);
     c.fillText(f >= 1000 ? f / 1000 + 'k' : String(f), edge === 'right' ? x - pad : x + pad, pad);
+  }
+  // level lines every 10 dB, labelled at the right edge (same mapping as the bars)
+  c.textAlign = 'right';
+  c.textBaseline = 'bottom';
+  for (let db = SPEC_DB_HI - 10; db > SPEC_DB_LO; db -= 10) {
+    const y = Math.round(h - ((db - SPEC_DB_LO) / (SPEC_DB_HI - SPEC_DB_LO)) * (h - 8 * dpr));
+    c.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    for (let x = 0; x < w - 44 * dpr; x += Math.round(6 * dpr)) c.fillRect(x, y, Math.round(3 * dpr), dpr);
+    c.fillStyle = 'rgba(255, 255, 255, 0.3)';
+    c.fillText(`${db} dB`, w - Math.round(4 * dpr), y + Math.round(4 * dpr));
   }
 }
 function drawSpectrum(on = true) {
