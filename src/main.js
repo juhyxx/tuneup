@@ -1,13 +1,13 @@
 import { createYinDetector } from './pitch.js';
-import { A4_DEFAULT, midiToFreq, freqToMidi, centsBetween, noteName } from './instruments.js';
-import * as i18n from './i18n.js';
+import { A4_DEFAULT, INSTRUMENTS, midiToFreq, freqToMidi, centsBetween, noteName, octave } from './instruments.js';
 
 const $ = id => document.getElementById(id);
 const els = {
   readout: $('readout'),
   noteName: $('noteName'), freq: $('freq'), cents: $('cents'), bar: $('bar'), wave: $('wave'), spectrum: $('spectrum'),
+  range: $('range'), pitch: $('pitch'),
   hint: $('hint'),
-  settings: $('settings'), a4: $('a4'), a4Out: $('a4Out'), naming: $('naming'), input: $('input'), lang: $('lang'),
+  settings: $('settings'), a4: $('a4'), a4Out: $('a4Out'), naming: $('naming'), input: $('input'),
   toast: $('toast'),
 };
 
@@ -23,14 +23,12 @@ const load = () => { try { return JSON.parse(localStorage.getItem('tuneitup') ||
 const saved = load();
 const state = {
   a4: Number(saved.a4) || A4_DEFAULT,
-  lang: saved.lang || 'auto',
   naming: saved.naming || null,
   input: saved.input || '', // audio input deviceId, '' = browser default
 };
 const save = () => { try { localStorage.setItem('tuneitup', JSON.stringify(state)); } catch { /* private mode */ } };
 
-i18n.use(state.lang);
-const useH = () => (state.naming ? state.naming === 'H' : i18n.defaultH());
+const useH = () => state.naming === 'H';
 const name = midi => noteName(midi, useH());
 
 let audio = null;
@@ -42,7 +40,6 @@ let wakeLock = null;
 
 // ------------------------------------------------------------------ settings
 
-els.lang.replaceChildren(new Option(i18n.t('auto-lang'), 'auto'), ...Object.entries(i18n.LANGS).map(([c, n]) => new Option(n, c)));
 // Labels are only exposed once the microphone has been allowed, so the list is rebuilt after it starts.
 let fillSeq = 0;
 async function fillInputs() {
@@ -52,8 +49,8 @@ async function fillInputs() {
   if (seq !== fillSeq) return; // a newer refresh is already running
   // Before the microphone is allowed the browser hides ids and labels; Chrome adds virtual 'default' and 'communications' twins
   const real = devices.filter(d => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
-  els.input.replaceChildren(new Option(i18n.t('input.default'), ''),
-    ...real.map((d, i) => new Option(d.label || i18n.t('input.n', { n: i + 1 }), d.deviceId)));
+  els.input.replaceChildren(new Option('Default', ''),
+    ...real.map((d, i) => new Option(d.label || `Microphone ${i + 1}`, d.deviceId)));
   els.input.value = [...els.input.options].some(o => o.value === state.input) ? state.input : '';
 }
 els.input.addEventListener('change', () => {
@@ -68,20 +65,10 @@ const syncSettings = () => {
   els.a4Out.textContent = state.a4;
   els.a4.style.setProperty('--pct', ((state.a4 - 415) / 51) * 100 + '%');
   els.naming.value = useH() ? 'H' : 'B';
-  els.lang.value = state.lang;
 };
 $('settingsBtn').addEventListener('click', () => { syncSettings(); fillInputs(); els.settings.showModal(); });
-els.a4.addEventListener('input', () => { state.a4 = Number(els.a4.value); syncSettings(); save(); });
+els.a4.addEventListener('input', () => { state.a4 = Number(els.a4.value); syncSettings(); save(); drawRange(); });
 els.naming.addEventListener('change', () => { state.naming = els.naming.value; save(); });
-els.lang.addEventListener('change', () => {
-  state.lang = els.lang.value;
-  i18n.use(state.lang);
-  els.lang.options[0].textContent = i18n.t('auto-lang');
-  i18n.apply();
-  fillInputs();
-  save();
-  setHint(audio ? 'hint.listening' : 'hint.idle');
-});
 
 // ------------------------------------------------------------------ audio in
 
@@ -114,7 +101,7 @@ function openStream() {
 
 let starting = false;
 async function start() {
-  if (!navigator.mediaDevices?.getUserMedia) { setHint(null, i18n.t('err.secure'), true); return; }
+  if (!navigator.mediaDevices?.getUserMedia) { setHint(null, 'Microphone access needs https or localhost.', true); return; }
   if (starting) return;
   starting = true;
   try {
@@ -133,7 +120,9 @@ async function start() {
     keepAwake();
   } catch (err) {
     stop();
-    setHint(null, err.name === 'NotAllowedError' ? i18n.t('err.denied') : i18n.t('err.other', { msg: err.message || err.name }), true);
+    setHint(null, err.name === 'NotAllowedError'
+      ? 'Microphone access was blocked. Allow it in the browser’s site settings, then tap here to retry.'
+      : `Could not open the microphone: ${err.message || err.name}`, true);
   } finally {
     starting = false;
   }
@@ -213,7 +202,9 @@ function show(freq) {
   const c = Math.round(cents);
   els.freq.textContent = freq.toFixed(1) + ' Hz';
   els.cents.textContent = `${c > 0 ? '+' : ''}${c} ¢`;
+  els.pitch.textContent = name(midi) + octave(midi);
   drawBar(cents, inTune);
+  drawRange(freq);
   setHint(inTune ? 'hint.ok' : cents < 0 ? 'hint.low' : 'hint.high');
   els.bar.setAttribute('aria-valuenow', String(Math.max(-50, Math.min(50, c))));
 }
@@ -225,7 +216,9 @@ function showIdle() {
   els.noteName.textContent = '';
   els.freq.textContent = '0.0 Hz';
   els.cents.textContent = '0 ¢';
+  els.pitch.textContent = '--';
   drawBar(null, false);
+  drawRange(null);
 }
 
 // ------------------------------------------------------------------ display
@@ -283,8 +276,15 @@ function drawBar(cents, inTune) {
   els.bar.classList.toggle('ok', inTune);
 }
 
+const HINTS = {
+  'hint.idle': 'Allow the microphone and play a note',
+  'hint.listening': 'Listening… play a note',
+  'hint.low': 'Flat',
+  'hint.high': 'Sharp',
+  'hint.ok': 'In tune',
+};
 function setHint(key, text, error = false) {
-  els.hint.textContent = text ?? i18n.t(key);
+  els.hint.textContent = text ?? HINTS[key];
   els.hint.classList.toggle('error', error);
 }
 
@@ -292,8 +292,27 @@ function setHint(key, text, error = false) {
 // the floor sits above mic and room rumble, which otherwise keeps the low end lit
 const SPEC_LO = 50, SPEC_HI = 5000, SPEC_DB_LO = -80, SPEC_DB_HI = -30;
 let specBins = null;
+// Hz gridlines with labels along the top; the ends are labelled inside the edges.
+const SPEC_GRID = [50, 100, 200, 500, 1000, 2000, 5000];
+function drawSpectrumGrid(c, w, h, dpr) {
+  c.font = `${Math.round(8 * dpr)}px ${getComputedStyle(document.body).fontFamily}`;
+  c.textBaseline = 'top';
+  for (const f of SPEC_GRID) {
+    const x = Math.round((Math.log(f / SPEC_LO) / Math.log(SPEC_HI / SPEC_LO)) * w);
+    const edge = f === SPEC_LO ? 'left' : f === SPEC_HI ? 'right' : null;
+    if (!edge) {
+      c.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      c.fillRect(x, 0, dpr, h);
+    }
+    c.fillStyle = 'rgba(255, 255, 255, 0.3)';
+    c.textAlign = edge === 'right' ? 'right' : 'left';
+    const pad = Math.round(4 * dpr);
+    c.fillText(f >= 1000 ? f / 1000 + 'k' : String(f), edge === 'right' ? x - pad : x + pad, pad);
+  }
+}
 function drawSpectrum(on = true) {
   const { c, w, h, dpr } = prepare(els.spectrum);
+  drawSpectrumGrid(c, w, h, dpr);
   if (!on || !audio) return;
   const { analyser, ctx } = audio;
   if (!specBins || specBins.length !== analyser.frequencyBinCount) specBins = new Float32Array(analyser.frequencyBinCount);
@@ -313,6 +332,76 @@ function drawSpectrum(on = true) {
   }
 }
 
+// Absolute pitch on a log axis, 40 Hz - 5 kHz: from a bass's low E up to the top of a piano.
+// Hz gridlines left of a centred tick column (a tick per semitone, C labelled on the right).
+// The open strings of bass and guitar sit on the column in their own colours, the heard pitch is a line across.
+const RANGE_LO = 40, RANGE_HI = 5000, RANGE_PAD = 36;
+const RANGE_HZ = [50, 100, 200, 500, 1000, 2000, 5000];
+let rangeFreq = null;
+function drawRange(freq = rangeFreq) {
+  rangeFreq = freq;
+  const { c, w, h, dpr } = prepare(els.range);
+  const top = RANGE_PAD * dpr, span = h - 2 * top;
+  if (span <= 0) return;
+  const y = f => Math.round(top + (1 - Math.log(f / RANGE_LO) / Math.log(RANGE_HI / RANGE_LO)) * span);
+  const ym = m => y(midiToFreq(m, state.a4));
+  const px = v => Math.round(v * dpr);
+  const axis = Math.round(w / 2);
+  const tick = (half, yy, thick = dpr) => c.fillRect(axis - px(half), yy - (thick > dpr ? dpr : 0), px(2 * half), thick);
+  c.font = `${px(8)}px ${getComputedStyle(document.body).fontFamily}`;
+  c.textBaseline = 'middle';
+
+  c.textAlign = 'right';
+  c.fillStyle = 'rgba(255, 255, 255, 0.3)';
+  for (const f of RANGE_HZ) {
+    const yy = y(f);
+    c.fillText(f >= 1000 ? f / 1000 + 'k' : String(f), axis - px(16), yy);
+    c.fillRect(axis - px(13), yy, px(4), dpr);
+  }
+
+  const lo = Math.ceil(freqToMidi(RANGE_LO, state.a4)), hi = Math.floor(freqToMidi(RANGE_HI, state.a4));
+  c.textAlign = 'left';
+  for (let m = lo; m <= hi; m++) {
+    const yy = ym(m), isC = m % 12 === 0;
+    c.fillStyle = isC ? 'rgba(255, 255, 255, 0.35)' : 'rgba(255, 255, 255, 0.12)';
+    tick(isC ? 5 : 3, yy);
+    if (isC) {
+      c.fillStyle = 'rgba(255, 255, 255, 0.5)';
+      c.fillText('C' + octave(m), axis + px(10), yy);
+    }
+  }
+
+  // open strings; the one closest to the heard pitch, within a semitone, lights up
+  const heard = freq == null ? null : freqToMidi(freq, state.a4);
+  const strings = INSTRUMENTS.flatMap(inst => inst.strings.map(s => ({ s, inst })));
+  const nearest = heard == null ? null
+    : strings.reduce((a, b) => (Math.abs(heard - b.s) < Math.abs(heard - a.s) ? b : a));
+  const lit = nearest && Math.abs(heard - nearest.s) < 1 ? nearest : null;
+  const col = (inst, a) => `hsla(${inst.hue}, 100%, 70%, ${a})`;
+  for (const str of strings) {
+    if (str === lit) { c.fillStyle = c.shadowColor = traceColor(1); c.shadowBlur = px(8); }
+    else c.fillStyle = col(str.inst, 0.85);
+    tick(7, ym(str.s), px(2));
+    c.shadowBlur = 0;
+  }
+
+  // legend in the bottom margin
+  c.textAlign = 'center';
+  INSTRUMENTS.forEach((inst, i) => {
+    c.fillStyle = col(inst, lit?.inst === inst ? 1 : 0.6);
+    c.fillText(inst.label.toUpperCase(), axis, h - px(24 - i * 12));
+  });
+
+  if (freq == null) return;
+  const yy = y(Math.max(RANGE_LO, Math.min(RANGE_HI, freq)));
+  c.fillStyle = c.shadowColor = traceColor(1);
+  c.shadowBlur = px(10);
+  c.fillRect(px(4), yy - dpr, w - px(8), px(2));
+  c.shadowBlur = 0;
+}
+window.addEventListener('resize', () => drawRange());
+document.fonts?.ready.then(() => drawRange());
+
 let ctx = null;
 function getCtx() { return (ctx ||= new AudioContext()); }
 
@@ -328,7 +417,7 @@ function toast(msg, actionLabel, action) {
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(reg => {
-    const offer = worker => toast(i18n.t('update'), i18n.t('reload'), () => worker.postMessage('skip-waiting'));
+    const offer = worker => toast('New version ready', 'Reload', () => worker.postMessage('skip-waiting'));
     if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
     reg.addEventListener('updatefound', () => {
       const w = reg.installing;
@@ -341,5 +430,4 @@ if ('serviceWorker' in navigator) {
 
 // ------------------------------------------------------------------ boot
 
-i18n.apply();
 setHint('hint.idle');

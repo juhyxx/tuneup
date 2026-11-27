@@ -11,7 +11,6 @@ const FILES = [
   'src/main.js',
   'src/pitch.js',
   'src/instruments.js',
-  'src/i18n.js',
   'fonts/Silkscreen-Regular.woff2',
   'fonts/ScalearPixelCE.ttf',
   'logo.svg',

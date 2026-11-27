@@ -19,9 +19,9 @@
 <body>
   <header class="top">
     <a class="brand" href="./" aria-label="Tune It Up"><img class="brand-logo" src="logo.svg" alt="Tune It Up" width="190" height="40"></a>
-    <p class="hint" id="hint" data-i18n="hint.idle">Play a note</p>
+    <p class="hint" id="hint">Allow the microphone and play a note</p>
     <div class="top-actions">
-      <button type="button" id="settingsBtn" class="btn icon" aria-label="Settings" data-i18n-label="settings">
+      <button type="button" id="settingsBtn" class="btn icon" aria-label="Settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><circle cx="16" cy="7" r="2.2" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="10" cy="17" r="2.2" stroke="currentColor" stroke-width="2" fill="none"/></svg>
       </button>
     </div>
@@ -29,6 +29,9 @@
 
   <main>
     <section class="meter" aria-live="polite">
+      <div class="range screen">
+        <canvas class="plot" id="range" aria-hidden="true"></canvas>
+        <span class="hz flag at-top" id="pitch">--</span>      </div>
       <div class="left">
         <div class="readout screen idle" id="readout">
           <div class="note"><span id="noteName"></span></div>
@@ -50,13 +53,12 @@
   <dialog id="settings" aria-label="Settings">
     <form method="dialog">
       <label class="module"><span class="module-label">
-        <span data-i18n="reference">Reference pitch A4</span> <output id="a4Out">440</output> Hz</span>
+        Reference pitch A4 <output id="a4Out">440</output> Hz</span>
         <input type="range" id="a4" min="415" max="466" step="1" value="440"></label>
-      <label class="module"><span class="module-label" data-i18n="input">Input device</span><select id="input"></select></label>
-      <label class="module"><span class="module-label" data-i18n="notation">Note names</span>
+      <label class="module"><span class="module-label">Input device</span><select id="input"></select></label>
+      <label class="module"><span class="module-label">Note names</span>
         <select id="naming"><option value="B">C D E F G A B</option><option value="H">C D E F G A H</option></select></label>
-      <label class="module"><span class="module-label" data-i18n="language">Language</span><select id="lang"></select></label>
-      <button class="btn" data-i18n="close">Close</button>
+      <button class="btn">Close</button>
     </form>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
